@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>DIG Cloud Inventory Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --surface2: #22263a;
+    --border: #2e3248;
+    --accent: #4f8ef7;
+    --accent2: #7c5ef7;
+    --green: #22c55e;
+    --yellow: #f59e0b;
+    --red: #ef4444;
+    --text: #e2e8f0;
+    --muted: #7a82a0;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; min-height: 100vh; }
+
+  /* ── Layout ── */
+  header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 14px 28px; display: flex; align-items: center; gap: 12px; }
+  header h1 { font-size: 1.2rem; font-weight: 700; letter-spacing: .02em; }
+  header span.tag { background: var(--accent); color: #fff; font-size: .68rem; font-weight: 600; padding: 2px 8px; border-radius: 20px; letter-spacing: .04em; }
+  .container { max-width: 1300px; margin: 0 auto; padding: 24px 20px; }
+
+  /* ── Stat cards ── */
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; margin-bottom: 24px; }
+  .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; }
+  .stat-card .label { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 8px; }
+  .stat-card .value { font-size: 1.85rem; font-weight: 700; }
+  .stat-card .sub { font-size: .75rem; color: var(--muted); margin-top: 4px; }
+  .stat-card.warn .value { color: var(--yellow); }
+  .stat-card.danger .value { color: var(--red); }
+  .stat-card.ok .value { color: var(--green); }
+
+  /* ── Toolbar ── */
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px; }
+  .search-wrap { position: relative; flex: 1; min-width: 180px; }
+  .search-wrap input { width: 100%; background: var(--surface); border: 1px solid var(--border); color: var(--text); border-radius: var(--radius); padding: 9px 12px 9px 36px; font-size: .875rem; outline: none; transition: border .2s; }
+  .search-wrap input:focus { border-color: var(--accent); }
+  .search-wrap .icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+  select.filter { background: var(--surface); border: 1px solid var(--border); color: var(--text); border-radius: var(--radius); padding: 9px 12px; font-size: .875rem; outline: none; cursor: pointer; }
+  select.filter:focus { border-color: var(--accent); }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: var(--radius); font-size: .875rem; font-weight: 600; cursor: pointer; border: none; transition: filter .15s, transform .1s; }
+  .btn:active { transform: scale(.97); }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover { filter: brightness(1.12); }
+  .btn-danger { background: var(--red); color: #fff; font-size: .78rem; padding: 5px 10px; }
+  .btn-danger:hover { filter: brightness(1.12); }
+  .btn-secondary { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
+  .btn-secondary:hover { filter: brightness(1.1); }
+  .btn-sm { padding: 5px 10px; font-size: .78rem; font-weight: 500; }
+  .btn-edit { background: var(--surface2); color: var(--accent); border: 1px solid var(--border); }
+  .btn-edit:hover { border-color: var(--accent); }
+
+  /* ── Table ── */
+  .table-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+  thead th { background: var(--surface2); padding: 11px 14px; text-align: left; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); white-space: nowrap; cursor: pointer; user-select: none; }
+  thead th:hover { color: var(--text); }
+  thead th .sort-icon { margin-left: 4px; opacity: .4; }
+  thead th.sorted .sort-icon { opacity: 1; color: var(--accent); }
+  tbody tr { border-top: 1px solid var(--border); transition: background .12s; }
+  tbody tr:hover { background: var(--surface2); }
+  td { padding: 11px 14px; vertical-align: middle; }
+  td.name { font-weight: 500; }
+  td.sku { color: var(--muted); font-size: .8rem; font-family: monospace; }
+
+  /* ── Category badges ── */
+  .badge { display: inline-block; font-size: .7rem; font-weight: 600; padding: 3px 9px; border-radius: 20px; letter-spacing: .03em; }
+  .badge-optics    { background: #1e3a5f; color: #60a5fa; }
+  .badge-fiber     { background: #1a3a2a; color: #4ade80; }
+  .badge-cat6      { background: #3b2e00; color: #fbbf24; }
+  .badge-network   { background: #2d1e40; color: #c084fc; }
+  .badge-other     { background: #2a2a2a; color: #94a3b8; }
+
+  /* ── Supplier chips (table) ── */
+  .supplier-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip-sup { display: inline-block; font-size: .7rem; font-weight: 500; padding: 2px 8px; border-radius: 20px; background: #1e2a3a; color: #93c5fd; border: 1px solid #2e4a6a; white-space: nowrap; }
+
+  /* ── Supplier tag-picker (form) ── */
+  .tag-picker-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 28px; margin-top: 6px; }
+  .tag-chip { display: inline-flex; align-items: center; gap: 5px; font-size: .75rem; font-weight: 500; padding: 3px 8px; border-radius: 20px; background: #1e2a3a; color: #93c5fd; border: 1px solid #2e4a6a; }
+  .tag-chip button { background: none; border: none; color: #93c5fd; cursor: pointer; font-size: .85rem; line-height: 1; padding: 0; opacity: .7; }
+  .tag-chip button:hover { opacity: 1; }
+
+  /* ── Status chips ── */
+  .status { display: inline-flex; align-items: center; gap: 5px; font-size: .78rem; font-weight: 600; padding: 3px 9px; border-radius: 20px; }
+  .status-ok     { background: #14532d; color: #4ade80; }
+  .status-low    { background: #451a03; color: #fbbf24; }
+  .status-out    { background: #450a0a; color: #f87171; }
+
+  /* ── Empty state ── */
+  .empty { text-align: center; padding: 52px 20px; color: var(--muted); }
+  .empty .icon { font-size: 3rem; margin-bottom: 12px; }
+
+  /* ── Modal ── */
+  .overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 100; align-items: center; justify-content: center; }
+  .overlay.open { display: flex; }
+  .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; width: min(520px, 95vw); max-height: 90vh; overflow-y: auto; padding: 28px; }
+  .modal h2 { font-size: 1.1rem; margin-bottom: 20px; }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .form-grid .full { grid-column: 1 / -1; }
+  .field label { display: block; font-size: .75rem; color: var(--muted); margin-bottom: 5px; font-weight: 500; text-transform: uppercase; letter-spacing: .05em; }
+  .field input, .field select, .field textarea {
+    width: 100%; background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 8px; padding: 9px 12px; font-size: .875rem; outline: none; transition: border .2s;
+    font-family: inherit;
+  }
+  .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); }
+  .field textarea { resize: vertical; min-height: 64px; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
+
+  /* ── Toast ── */
+  #toast { position: fixed; bottom: 24px; right: 24px; background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 12px 20px; border-radius: var(--radius); font-size: .875rem; opacity: 0; transform: translateY(10px); transition: opacity .25s, transform .25s; z-index: 999; pointer-events: none; }
+  #toast.show { opacity: 1; transform: translateY(0); }
+
+  /* ── Pagination ── */
+  .pagination { display: flex; align-items: center; gap: 8px; margin-top: 16px; justify-content: flex-end; font-size: .85rem; color: var(--muted); }
+  .pg-btn { background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 5px 12px; border-radius: 7px; cursor: pointer; font-size: .82rem; }
+  .pg-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .pg-btn:disabled { opacity: .35; cursor: default; }
+
+  /* ── Import modal ── */
+  .import-preview { overflow: auto; max-height: 280px; border: 1px solid var(--border); border-radius: 8px; margin: 14px 0; }
+  .import-preview table { width: 100%; border-collapse: collapse; font-size: .78rem; }
+  .import-preview th { background: var(--surface2); padding: 8px 10px; text-align: left; color: var(--muted); font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  .import-preview td { padding: 7px 10px; border-top: 1px solid var(--border); white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+  .import-info { font-size: .82rem; color: var(--muted); margin-bottom: 6px; }
+  .import-info strong { color: var(--text); }
+  .col-map { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+  .col-map .field label { font-size: .7rem; }
+
+  @media (max-width: 600px) {
+    .form-grid { grid-template-columns: 1fr; }
+    .form-grid .full { grid-column: 1; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <!-- Crusoe wordmark -->
+  <span style="font-size:1.5rem;font-weight:800;color:#ffffff;letter-spacing:-0.03em;font-family:'Segoe UI',Arial,sans-serif;flex-shrink:0">Crusoe</span>
+  <div style="width:1px;height:28px;background:var(--border);margin:0 4px"></div>
+  <h1>DIG Cloud Inventory</h1>
+  <span class="tag">LIVE</span>
+</header>
+
+<div class="container">
+  <!-- Stats -->
+  <div class="stats" id="stats"></div>
+
+  <!-- Toolbar -->
+  <div class="toolbar">
+    <div class="search-wrap">
+      <span class="icon">
+        <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+      </span>
+      <input type="text" id="searchInput" placeholder="Search items, SKU, supplier…" oninput="render()" />
+    </div>
+    <select class="filter" id="catFilter" onchange="render()">
+      <option value="">All Categories</option>
+      <option value="Optics">Optics</option>
+      <option value="Fiber">Fiber</option>
+      <option value="CAT6">CAT6</option>
+      <option value="Network">Network Gear</option>
+      <option value="Other">Other</option>
+    </select>
+    <select class="filter" id="locFilter" onchange="render()">
+      <option value="">All Locations</option>
+      <option value="TXDR">TXDR</option>
+      <option value="Norway">Norway</option>
+      <option value="SJC Lab">SJC Lab</option>
+      <option value="Spark">Spark</option>
+      <option value="iCat">iCat</option>
+      <option value="VAEQ">VAEQ</option>
+    </select>
+    <select class="filter" id="statusFilter" onchange="render()">
+      <option value="">All Statuses</option>
+      <option value="ok">In Stock</option>
+      <option value="low">Low Stock</option>
+      <option value="out">Out of Stock</option>
+    </select>
+    <button class="btn btn-secondary" onclick="document.getElementById('importFileInput').click()">
+      <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/></svg>
+      Import Excel
+    </button>
+    <input type="file" id="importFileInput" accept=".xlsx,.xls,.csv" style="display:none" onchange="handleImportFile(event)" />
+    <button class="btn btn-primary" onclick="openModal()">
+      <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
+      Add Item
+    </button>
+  </div>
+
+  <!-- Table -->
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th onclick="sort('name')">Item Name <span class="sort-icon" id="sort-name">▲</span></th>
+          <th onclick="sort('sku')">SKU <span class="sort-icon" id="sort-sku">▲</span></th>
+          <th onclick="sort('category')">Category <span class="sort-icon" id="sort-category">▲</span></th>
+          <th onclick="sort('qty')">Qty <span class="sort-icon" id="sort-qty">▲</span></th>
+          <th onclick="sort('minQty')">Min Stock <span class="sort-icon" id="sort-minQty">▲</span></th>
+          <th onclick="sort('unitCost')">Unit Cost <span class="sort-icon" id="sort-unitCost">▲</span></th>
+          <th onclick="sort('supplier')">Supplier <span class="sort-icon" id="sort-supplier">▲</span></th>
+          <th>Status</th>
+          <th>Notes</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+    <div class="empty" id="emptyState" style="display:none">
+      <div class="icon">📦</div>
+      <div>No items found</div>
+    </div>
+  </div>
+  <div class="pagination" id="paginationWrap"></div>
+</div>
+
+<!-- Add / Edit Modal -->
+<div class="overlay" id="modalOverlay" onclick="maybeClose(event)">
+  <div class="modal">
+    <h2 id="modalTitle">Add Inventory Item</h2>
+    <div class="form-grid">
+      <div class="field full">
+        <label>Item Name *</label>
+        <select id="f-name-select" onchange="onItemSelect(this)">
+          <option value="">— Select an item —</option>
+          <optgroup label="── Optics ──">
+            <option value="10G SFP+ Transceiver (SR)">10G SFP+ Transceiver (SR)</option>
+            <option value="10G SFP+ Transceiver (LR)">10G SFP+ Transceiver (LR)</option>
+            <option value="25G SFP28 Transceiver (SR)">25G SFP28 Transceiver (SR)</option>
+            <option value="40G QSFP+ SR4 Transceiver">40G QSFP+ SR4 Transceiver</option>
+            <option value="100G QSFP28 SR4 Transceiver">100G QSFP28 SR4 Transceiver</option>
+            <option value="1G SFP-T Copper Module">1G SFP-T Copper Module</option>
+            <option value="BiDi SFP+ 10G Transceiver">BiDi SFP+ 10G Transceiver</option>
+          </optgroup>
+          <optgroup label="── Fiber ──">
+            <option value="MPO-12 MMF APC <> MPO-12 MMF APC 3M">MPO-12 MMF APC &lt;&gt; MPO-12 MMF APC 3M</option>
+            <option value="MPO-12 MMF APC <> MPO-12 MMF APC 5M">MPO-12 MMF APC &lt;&gt; MPO-12 MMF APC 5M</option>
+            <option value="MPO-12 MMF APC <> MPO-12 MMF APC 8M">MPO-12 MMF APC &lt;&gt; MPO-12 MMF APC 8M</option>
+            <option value="MPO-12 MMF APC <> MPO-12 MMF APC 10M">MPO-12 MMF APC &lt;&gt; MPO-12 MMF APC 10M</option>
+            <option value="MPO-12 SMF APC <> MPO-12 SMF APC 3M">MPO-12 SMF APC &lt;&gt; MPO-12 SMF APC 3M</option>
+            <option value="MPO-12 SMF APC <> MPO-12 SMF APC 5M">MPO-12 SMF APC &lt;&gt; MPO-12 SMF APC 5M</option>
+            <option value="MPO-12 SMF APC <> MPO-12 SMF APC 8M">MPO-12 SMF APC &lt;&gt; MPO-12 SMF APC 8M</option>
+            <option value="MPO-12 SMF APC <> MPO-12 SMF APC 10M">MPO-12 SMF APC &lt;&gt; MPO-12 SMF APC 10M</option>
+            <option value="MPO-16 MMF APC <> 2xMPO-12 MMF APC 3M">MPO-16 MMF APC &lt;&gt; 2xMPO-12 MMF APC 3M</option>
+            <option value="MPO-16 MMF APC <> 2xMPO-12 MMF APC 5M">MPO-16 MMF APC &lt;&gt; 2xMPO-12 MMF APC 5M</option>
+            <option value="MPO-16 MMF APC <> 2xMPO-12 MMF APC 8M">MPO-16 MMF APC &lt;&gt; 2xMPO-12 MMF APC 8M</option>
+            <option value="MPO-16 MMF APC <> 2xMPO-12 MMF APC 10M">MPO-16 MMF APC &lt;&gt; 2xMPO-12 MMF APC 10M</option>
+            <option value="MPO-12 SMF APC <> 4xDuplexLC SMF UPC 3M">MPO-12 SMF APC &lt;&gt; 4xDuplexLC SMF UPC 3M</option>
+            <option value="MPO-12 SMF APC <> 4xDuplexLC SMF UPC 5M">MPO-12 SMF APC &lt;&gt; 4xDuplexLC SMF UPC 5M</option>
+            <option value="MPO-12 SMF APC <> 4xDuplexLC SMF UPC 8M">MPO-12 SMF APC &lt;&gt; 4xDuplexLC SMF UPC 8M</option>
+            <option value="MPO-12 SMF APC <> 4xDuplexLC SMF UPC 10M">MPO-12 SMF APC &lt;&gt; 4xDuplexLC SMF UPC 10M</option>
+            <option value="DuplexLC SMF UPC <> DuplexLC SMF UPC 3M">DuplexLC SMF UPC &lt;&gt; DuplexLC SMF UPC 3M</option>
+            <option value="DuplexLC SMF UPC <> DuplexLC SMF UPC 5M">DuplexLC SMF UPC &lt;&gt; DuplexLC SMF UPC 5M</option>
+            <option value="DuplexLC SMF UPC <> DuplexLC SMF UPC 8M">DuplexLC SMF UPC &lt;&gt; DuplexLC SMF UPC 8M</option>
+            <option value="DuplexLC SMF UPC <> DuplexLC SMF UPC 10M">DuplexLC SMF UPC &lt;&gt; DuplexLC SMF UPC 10M</option>
+            <option value="MPO16 <> MPO12 Breakout Cable">MPO16 &lt;&gt; MPO12 Breakout Cable</option>
+            <option value="MPO12 <> MPO12 Patch Cable">MPO12 &lt;&gt; MPO12 Patch Cable</option>
+            <option value="MPO16 <> MPO8 Breakout Cable">MPO16 &lt;&gt; MPO8 Breakout Cable</option>
+            <option value="LC <> LC Patch Cable">LC &lt;&gt; LC Patch Cable</option>
+            <option value="LC/LC OM4 Duplex Patch Cable">LC/LC OM4 Duplex Patch Cable</option>
+            <option value="SC/LC SM Patch Cable">SC/LC SM Patch Cable</option>
+            <option value="SC/SC Duplex SM Patch Cable">SC/SC Duplex SM Patch Cable</option>
+            <option value="MTP/MPO 12-fiber OM3 Cable">MTP/MPO 12-fiber OM3 Cable</option>
+          </optgroup>
+          <optgroup label="── CAT6 ──">
+            <option value="CAT6 Patch Cable 1ft">CAT6 Patch Cable 1ft</option>
+            <option value="CAT6 Patch Cable 3ft">CAT6 Patch Cable 3ft</option>
+            <option value="CAT6 Patch Cable 6ft">CAT6 Patch Cable 6ft</option>
+            <option value="CAT6 Patch Cable 10ft">CAT6 Patch Cable 10ft</option>
+            <option value="CAT6 Solid 305m Spool">CAT6 Solid 305m Spool</option>
+            <option value="Keystone CAT6 Jack">Keystone CAT6 Jack</option>
+            <option value="CAT6 RJ45 Coupler">CAT6 RJ45 Coupler</option>
+            <option value="CAT6 Wall Plate (2-port)">CAT6 Wall Plate (2-port)</option>
+          </optgroup>
+          <optgroup label="── Network Gear ──">
+            <option value="Managed Switch 24-port">Managed Switch 24-port</option>
+            <option value="Managed Switch 48-port">Managed Switch 48-port</option>
+            <option value="PoE Switch 24-port">PoE Switch 24-port</option>
+            <option value="1U Patch Panel 24-port">1U Patch Panel 24-port</option>
+            <option value="2U Patch Panel 48-port">2U Patch Panel 48-port</option>
+            <option value="Fiber Splice Tray (12 fusion)">Fiber Splice Tray (12 fusion)</option>
+            <option value="Network Router">Network Router</option>
+            <option value="Wireless Access Point">Wireless Access Point</option>
+            <option value="SFP to RJ45 Media Converter">SFP to RJ45 Media Converter</option>
+            <option value="Fiber ODF Panel">Fiber ODF Panel</option>
+          </optgroup>
+          <option value="__custom__">✏ Custom item…</option>
+        </select>
+        <input id="f-name" type="text" placeholder="Enter custom item name…" style="margin-top:8px;display:none" />
+      </div>
+      <div class="field">
+        <label>SKU / Part #</label>
+        <input id="f-sku" type="text" placeholder="e.g. OPT-SFP-10G" />
+      </div>
+      <div class="field">
+        <label>Category</label>
+        <select id="f-category">
+          <option value="Optics">Optics</option>
+          <option value="Fiber">Fiber</option>
+          <option value="CAT6">CAT6</option>
+          <option value="Network">Network Gear</option>
+          <option value="Other">Other</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Quantity *</label>
+        <input id="f-qty" type="number" min="0" placeholder="0" />
+      </div>
+      <div class="field">
+        <label>Min Stock (alert below)</label>
+        <input id="f-minQty" type="number" min="0" placeholder="5" />
+      </div>
+      <div class="field">
+        <label>Unit Cost ($)</label>
+        <input id="f-unitCost" type="number" min="0" step="0.01" placeholder="0.00" />
+      </div>
+      <div class="field">
+        <label>Suppliers</label>
+        <select id="f-supplier-select" onchange="addSupplierTag(this)">
+          <option value="">— Add a supplier —</option>
+          <optgroup label="── Fiber ──">
+            <option value="Proficium">Proficium</option>
+            <option value="UpStak">UpStak</option>
+            <option value="Sumitomo">Sumitomo</option>
+          </optgroup>
+          <optgroup label="── Network ──">
+            <option value="Nvidia">Nvidia</option>
+            <option value="Luma">Luma</option>
+            <option value="AMD">AMD</option>
+          </optgroup>
+          <optgroup label="── General ──">
+            <option value="FS.com">FS.com</option>
+            <option value="Fiberstore">Fiberstore</option>
+            <option value="Nexconec">Nexconec</option>
+            <option value="Monoprice">Monoprice</option>
+            <option value="Belden">Belden</option>
+            <option value="CDW">CDW</option>
+            <option value="AFL">AFL</option>
+          </optgroup>
+          <option value="__custom__">✏ Custom supplier…</option>
+        </select>
+        <div id="supplier-custom-wrap" style="display:none;margin-top:6px;display:none">
+          <input id="f-supplier-custom" type="text" placeholder="Type supplier name then press Enter" onkeydown="addCustomSupplier(event)" style="width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px 12px;font-size:.875rem;outline:none" />
+        </div>
+        <div class="tag-picker-chips" id="supplier-tags"></div>
+        <input type="hidden" id="f-supplier" />
+      </div>
+      <div class="field">
+        <label>Location</label>
+        <select id="f-location-select" onchange="onLocationSelect(this)">
+          <option value="">— Select a location —</option>
+          <option value="TXDR">TXDR</option>
+          <option value="Norway">Norway</option>
+          <option value="SJC Lab">SJC Lab</option>
+          <option value="Spark">Spark</option>
+          <option value="iCat">iCat</option>
+          <option value="VAEQ">VAEQ</option>
+          <option value="__custom__">✏ Custom location…</option>
+        </select>
+        <input id="f-location" type="text" placeholder="Enter custom location…" style="margin-top:8px;display:none" />
+      </div>
+      <div class="field full">
+        <label>Notes</label>
+        <textarea id="f-notes" placeholder="Any extra info…"></textarea>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveItem()">Save Item</button>
+    </div>
+  </div>
+</div>
+
+<!-- Import Modal -->
+<div class="overlay" id="importOverlay" onclick="maybeCloseImport(event)">
+  <div class="modal" style="max-width:680px">
+    <h2>Import from Excel / CSV</h2>
+    <p class="import-info" id="importInfo"></p>
+    <p style="font-size:.8rem;color:var(--muted);margin-bottom:10px">Map your spreadsheet columns to inventory fields:</p>
+    <div class="col-map" id="importColMap"></div>
+    <div class="import-preview" id="importPreview"></div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" onclick="closeImport()">Cancel</button>
+      <button class="btn btn-primary" onclick="confirmImport()">
+        <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path d="M5 13l4 4L19 7"/></svg>
+        Import Items
+      </button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+// ─── Data ───────────────────────────────────────────────────
+const STORAGE_KEY = 'netinv_v8';
+
+function uid() { return '_' + Math.random().toString(36).slice(2, 11); }
+
+// ─── Seed: generate items for all sites ─────────────────────
+const _CABLE_TYPES = [
+  { name: 'MPO-12 MMF APC <> MPO-12 MMF APC',        sku: 'FIB-MPO12-MMF-MMF' },
+  { name: 'MPO-12 SMF APC <> MPO-12 SMF APC',        sku: 'FIB-MPO12-SMF-SMF' },
+  { name: 'MPO-16 MMF APC <> 2xMPO-12 MMF APC',      sku: 'FIB-MPO16-2MPO12'  },
+  { name: 'MPO-12 SMF APC <> 4xDuplexLC SMF UPC',    sku: 'FIB-MPO12-4DLCSMF' },
+  { name: 'DuplexLC SMF UPC <> DuplexLC SMF UPC',    sku: 'FIB-DLCSMF-DLCSMF' },
+];
+const _LENGTHS = ['3M', '5M', '8M', '10M'];
+const _SITES   = ['TXDR', 'Norway', 'SJC Lab', 'Spark', 'iCat', 'VAEQ'];
+
+const SEED = [];
+for (const _site of _SITES) {
+  for (const _cable of _CABLE_TYPES) {
+    for (const _len of _LENGTHS) {
+      SEED.push({
+        id:        uid(),
+        name:      `${_cable.name} ${_len}`,
+        sku:       `${_cable.sku}-${_len}`,
+        category:  'Fiber',
+        qty:       50,
+        minQty:    10,
+        unitCost:  null,
+        suppliers: ['Sumitomo'],
+        location:  _site,
+        notes:     '',
+      });
+    }
+  }
+}
+
+// ─── Item catalog (name → category mapping) ─────────────────
+const ITEM_CATALOG = {
+  '10G SFP+ Transceiver (SR)':      'Optics',
+  '10G SFP+ Transceiver (LR)':      'Optics',
+  '25G SFP28 Transceiver (SR)':     'Optics',
+  '40G QSFP+ SR4 Transceiver':      'Optics',
+  '100G QSFP28 SR4 Transceiver':    'Optics',
+  '1G SFP-T Copper Module':         'Optics',
+  'BiDi SFP+ 10G Transceiver':      'Optics',
+  'MPO-12 MMF APC <> MPO-12 MMF APC 3M':       'Fiber',
+  'MPO-12 MMF APC <> MPO-12 MMF APC 5M':       'Fiber',
+  'MPO-12 MMF APC <> MPO-12 MMF APC 8M':       'Fiber',
+  'MPO-12 MMF APC <> MPO-12 MMF APC 10M':      'Fiber',
+  'MPO-12 SMF APC <> MPO-12 SMF APC 3M':       'Fiber',
+  'MPO-12 SMF APC <> MPO-12 SMF APC 5M':       'Fiber',
+  'MPO-12 SMF APC <> MPO-12 SMF APC 8M':       'Fiber',
+  'MPO-12 SMF APC <> MPO-12 SMF APC 10M':      'Fiber',
+  'MPO-16 MMF APC <> 2xMPO-12 MMF APC 3M':    'Fiber',
+  'MPO-16 MMF APC <> 2xMPO-12 MMF APC 5M':    'Fiber',
+  'MPO-16 MMF APC <> 2xMPO-12 MMF APC 8M':    'Fiber',
+  'MPO-16 MMF APC <> 2xMPO-12 MMF APC 10M':   'Fiber',
+  'MPO-12 SMF APC <> 4xDuplexLC SMF UPC 3M':  'Fiber',
+  'MPO-12 SMF APC <> 4xDuplexLC SMF UPC 5M':  'Fiber',
+  'MPO-12 SMF APC <> 4xDuplexLC SMF UPC 8M':  'Fiber',
+  'MPO-12 SMF APC <> 4xDuplexLC SMF UPC 10M': 'Fiber',
+  'DuplexLC SMF UPC <> DuplexLC SMF UPC 3M':  'Fiber',
+  'DuplexLC SMF UPC <> DuplexLC SMF UPC 5M':  'Fiber',
+  'DuplexLC SMF UPC <> DuplexLC SMF UPC 8M':  'Fiber',
+  'DuplexLC SMF UPC <> DuplexLC SMF UPC 10M': 'Fiber',
+  'MPO16 <> MPO12 Breakout Cable':  'Fiber',
+  'MPO12 <> MPO12 Patch Cable':     'Fiber',
+  'MPO16 <> MPO8 Breakout Cable':   'Fiber',
+  'LC <> LC Patch Cable':           'Fiber',
+  'LC/LC OM4 Duplex Patch Cable':   'Fiber',
+  'SC/LC SM Patch Cable':           'Fiber',
+  'SC/SC Duplex SM Patch Cable':    'Fiber',
+  'MTP/MPO 12-fiber OM3 Cable':     'Fiber',
+  'CAT6 Patch Cable 1ft':           'CAT6',
+  'CAT6 Patch Cable 3ft':           'CAT6',
+  'CAT6 Patch Cable 6ft':           'CAT6',
+  'CAT6 Patch Cable 10ft':          'CAT6',
+  'CAT6 Solid 305m Spool':          'CAT6',
+  'Keystone CAT6 Jack':             'CAT6',
+  'CAT6 RJ45 Coupler':              'CAT6',
+  'CAT6 Wall Plate (2-port)':       'CAT6',
+  'Managed Switch 24-port':         'Network',
+  'Managed Switch 48-port':         'Network',
+  'PoE Switch 24-port':             'Network',
+  '1U Patch Panel 24-port':         'Network',
+  '2U Patch Panel 48-port':         'Network',
+  'Fiber Splice Tray (12 fusion)':  'Network',
+  'Network Router':                 'Network',
+  'Wireless Access Point':          'Network',
+  'SFP to RJ45 Media Converter':    'Network',
+  'Fiber ODF Panel':                'Network',
+};
+
+function onItemSelect(sel) {
+  const nameInput = document.getElementById('f-name');
+  if (sel.value === '__custom__') {
+    nameInput.style.display = '';
+    nameInput.value = '';
+    setTimeout(() => nameInput.focus(), 50);
+  } else if (sel.value) {
+    nameInput.style.display = 'none';
+    nameInput.value = sel.value;
+    const cat = ITEM_CATALOG[sel.value];
+    if (cat) document.getElementById('f-category').value = cat;
+  } else {
+    nameInput.style.display = 'none';
+    nameInput.value = '';
+  }
+}
+
+function onLocationSelect(sel) {
+  const locInput = document.getElementById('f-location');
+  if (sel.value === '__custom__') {
+    locInput.style.display = '';
+    locInput.value = '';
+    setTimeout(() => locInput.focus(), 50);
+  } else {
+    locInput.style.display = 'none';
+    locInput.value = sel.value;
+  }
+}
+
+// ─── Supplier tag-picker ─────────────────────────────────────
+let selectedSuppliers = [];
+
+function renderSupplierTags() {
+  const wrap = document.getElementById('supplier-tags');
+  wrap.innerHTML = selectedSuppliers.map((s, i) =>
+    `<span class="tag-chip">${esc(s)}<button onclick="removeSupplierTag(${i})" title="Remove">×</button></span>`
+  ).join('');
+  document.getElementById('f-supplier').value = selectedSuppliers.join(', ');
+}
+
+function addSupplierTag(sel) {
+  const val = sel.value;
+  if (!val) return;
+  if (val === '__custom__') {
+    const wrap = document.getElementById('supplier-custom-wrap');
+    wrap.style.display = '';
+    setTimeout(() => document.getElementById('f-supplier-custom').focus(), 50);
+    sel.value = '';
+    return;
+  }
+  if (!selectedSuppliers.includes(val)) {
+    selectedSuppliers.push(val);
+    renderSupplierTags();
+  }
+  sel.value = '';
+}
+
+function addCustomSupplier(e) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const input = document.getElementById('f-supplier-custom');
+  const val = input.value.trim();
+  if (val && !selectedSuppliers.includes(val)) {
+    selectedSuppliers.push(val);
+    renderSupplierTags();
+  }
+  input.value = '';
+  document.getElementById('supplier-custom-wrap').style.display = 'none';
+}
+
+function removeSupplierTag(i) {
+  selectedSuppliers.splice(i, 1);
+  renderSupplierTags();
+}
+
+function initSupplierTags(list) {
+  selectedSuppliers = Array.isArray(list) ? [...list] : (list ? list.split(',').map(s => s.trim()).filter(Boolean) : []);
+  document.getElementById('f-supplier-select').value = '';
+  document.getElementById('supplier-custom-wrap').style.display = 'none';
+  if (document.getElementById('f-supplier-custom')) document.getElementById('f-supplier-custom').value = '';
+  renderSupplierTags();
+}
+
+function load() {
+  try { const d = JSON.parse(localStorage.getItem(STORAGE_KEY)); return Array.isArray(d) ? d : JSON.parse(JSON.stringify(SEED)); }
+  catch { return JSON.parse(JSON.stringify(SEED)); }
+}
+function save(data) { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }
+
+let items = load();
+let sortKey = 'name', sortDir = 1;
+let editId = null;
+const PAGE_SIZE = 15;
+let page = 1;
+
+// ─── Status helper ───────────────────────────────────────────
+function getStatus(item) {
+  if (item.qty === 0) return 'out';
+  if (item.qty <= item.minQty) return 'low';
+  return 'ok';
+}
+function statusLabel(s) { return { ok: 'In Stock', low: 'Low Stock', out: 'Out of Stock' }[s]; }
+function categoryClass(c) {
+  return { Optics: 'badge-optics', Fiber: 'badge-fiber', CAT6: 'badge-cat6', Network: 'badge-network' }[c] || 'badge-other';
+}
+
+// ─── Stats ──────────────────────────────────────────────────
+function renderStats() {
+  const total = items.length;
+  const lowItems = items.filter(i => getStatus(i) === 'low');
+  const outItems = items.filter(i => getStatus(i) === 'out');
+  const totalVal = items.reduce((s, i) => s + (i.qty * (i.unitCost || 0)), 0);
+  document.getElementById('stats').innerHTML = `
+    <div class="stat-card ok">
+      <div class="label">Total SKUs</div>
+      <div class="value">${total}</div>
+      <div class="sub">unique items</div>
+    </div>
+    <div class="stat-card ${outItems.length ? 'danger' : 'ok'}">
+      <div class="label">Out of Stock</div>
+      <div class="value">${outItems.length}</div>
+      <div class="sub">need reorder</div>
+    </div>
+    <div class="stat-card ${lowItems.length ? 'warn' : 'ok'}">
+      <div class="label">Low Stock</div>
+      <div class="value">${lowItems.length}</div>
+      <div class="sub">below min threshold</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Total Value</div>
+      <div class="value" style="font-size:1.35rem">$${totalVal.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}</div>
+      <div class="sub">at current cost</div>
+    </div>
+  `;
+}
+
+// ─── Sort ────────────────────────────────────────────────────
+function sort(key) {
+  if (sortKey === key) sortDir *= -1;
+  else { sortKey = key; sortDir = 1; }
+  document.querySelectorAll('.sort-icon').forEach(el => el.parentElement.classList.remove('sorted'));
+  const el = document.getElementById('sort-' + key);
+  if (el) { el.parentElement.classList.add('sorted'); el.textContent = sortDir === 1 ? '▲' : '▼'; }
+  render();
+}
+
+// ─── Render ──────────────────────────────────────────────────
+function filtered() {
+  const q = document.getElementById('searchInput').value.toLowerCase();
+  const cat = document.getElementById('catFilter').value;
+  const st = document.getElementById('statusFilter').value;
+  const loc = document.getElementById('locFilter').value;
+  return items.filter(i => {
+    const suppStr = Array.isArray(i.suppliers) ? i.suppliers.join(' ') : (i.supplier || '');
+    const match = !q || [i.name, i.sku, suppStr, i.notes, i.location].some(v => (v||'').toLowerCase().includes(q));
+    const catOk = !cat || i.category === cat;
+    const stOk  = !st  || getStatus(i) === st;
+    const locOk = !loc || i.location === loc;
+    return match && catOk && stOk && locOk;
+  }).sort((a, b) => {
+    let av = a[sortKey] ?? '', bv = b[sortKey] ?? '';
+    if (typeof av === 'string') av = av.toLowerCase();
+    if (typeof bv === 'string') bv = bv.toLowerCase();
+    return av < bv ? -sortDir : av > bv ? sortDir : 0;
+  });
+}
+
+function render() {
+  renderStats();
+  const rows = filtered();
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  if (page > totalPages) page = totalPages;
+  const slice = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const tbody = document.getElementById('tableBody');
+  const empty = document.getElementById('emptyState');
+  if (rows.length === 0) { tbody.innerHTML = ''; empty.style.display = ''; }
+  else {
+    empty.style.display = 'none';
+    tbody.innerHTML = slice.map(item => {
+      const st = getStatus(item);
+      return `<tr>
+        <td class="name">${esc(item.name)}</td>
+        <td class="sku">${esc(item.sku)}</td>
+        <td><span class="badge ${categoryClass(item.category)}">${esc(item.category)}</span></td>
+        <td><strong>${item.qty}</strong></td>
+        <td>${item.minQty}</td>
+        <td>${item.unitCost != null && item.unitCost !== '' ? '$' + Number(item.unitCost).toFixed(2) : '—'}</td>
+        <td><div class="supplier-chips">${(Array.isArray(item.suppliers) ? item.suppliers : (item.supplier ? [item.supplier] : [])).map(s => `<span class="chip-sup">${esc(s)}</span>`).join('')}</div></td>
+        <td><span class="status status-${st}">${st === 'ok' ? '✓' : st === 'low' ? '⚠' : '✕'} ${statusLabel(st)}</span></td>
+        <td style="max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:.8rem">${esc(item.notes)}</td>
+        <td style="white-space:nowrap;display:flex;gap:6px">
+          <button class="btn btn-edit btn-sm" onclick="openModal('${item.id}')">Edit</button>
+          <button class="btn btn-danger btn-sm" onclick="deleteItem('${item.id}')">Del</button>
+        </td>
+      </tr>`;
+    }).join('');
+  }
+  renderPagination(rows.length, totalPages);
+}
+
+function esc(s) { return (s == null ? '' : String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+// ─── Pagination ──────────────────────────────────────────────
+function renderPagination(total, totalPages) {
+  const wrap = document.getElementById('paginationWrap');
+  if (totalPages <= 1) { wrap.innerHTML = ''; return; }
+  wrap.innerHTML = `
+    <span>${total} items</span>
+    <button class="pg-btn" onclick="goPage(${page-1})" ${page===1?'disabled':''}>‹ Prev</button>
+    <span>Page ${page} / ${totalPages}</span>
+    <button class="pg-btn" onclick="goPage(${page+1})" ${page===totalPages?'disabled':''}>Next ›</button>
+  `;
+}
+function goPage(p) { page = p; render(); }
+
+// ─── Modal ───────────────────────────────────────────────────
+function openModal(id) {
+  editId = id || null;
+  document.getElementById('modalTitle').textContent = id ? 'Edit Item' : 'Add Inventory Item';
+  const item = id ? items.find(i => i.id === id) : {};
+  const existingName = item.name || '';
+  const sel = document.getElementById('f-name-select');
+  const nameInput = document.getElementById('f-name');
+  if (!existingName) {
+    sel.value = ''; nameInput.style.display = 'none'; nameInput.value = '';
+  } else if (ITEM_CATALOG[existingName] !== undefined) {
+    sel.value = existingName; nameInput.style.display = 'none'; nameInput.value = existingName;
+  } else {
+    sel.value = '__custom__'; nameInput.style.display = ''; nameInput.value = existingName;
+  }
+  document.getElementById('f-sku').value      = item.sku      || '';
+  document.getElementById('f-category').value = item.category || 'Optics';
+  document.getElementById('f-qty').value      = item.qty      ?? '';
+  document.getElementById('f-minQty').value   = item.minQty   ?? '';
+  document.getElementById('f-unitCost').value = item.unitCost ?? '';
+  initSupplierTags(Array.isArray(item.suppliers) ? item.suppliers : (item.supplier ? [item.supplier] : []));
+  const existingLoc = item.location || '';
+  const locSel = document.getElementById('f-location-select');
+  const locInput = document.getElementById('f-location');
+  const locOptions = Array.from(locSel.options).map(o => o.value);
+  if (!existingLoc) {
+    locSel.value = ''; locInput.style.display = 'none'; locInput.value = '';
+  } else if (locOptions.includes(existingLoc)) {
+    locSel.value = existingLoc; locInput.style.display = 'none'; locInput.value = existingLoc;
+  } else {
+    locSel.value = '__custom__'; locInput.style.display = ''; locInput.value = existingLoc;
+  }
+  document.getElementById('f-notes').value    = item.notes    || '';
+  document.getElementById('modalOverlay').classList.add('open');
+  setTimeout(() => document.getElementById('f-name').focus(), 60);
+}
+function closeModal() { document.getElementById('modalOverlay').classList.remove('open'); editId = null; }
+function maybeClose(e) { if (e.target === document.getElementById('modalOverlay')) closeModal(); }
+
+function saveItem() {
+  const name = document.getElementById('f-name').value.trim();
+  const qty  = document.getElementById('f-qty').value;
+  if (!name) { toast('Item name is required.'); return; }
+  if (qty === '') { toast('Quantity is required.'); return; }
+  const data = {
+    name,
+    sku:      document.getElementById('f-sku').value.trim(),
+    category: document.getElementById('f-category').value,
+    qty:      parseInt(qty, 10),
+    minQty:   parseInt(document.getElementById('f-minQty').value || '0', 10),
+    unitCost: parseFloat(document.getElementById('f-unitCost').value) || null,
+    suppliers: [...selectedSuppliers],
+    location: document.getElementById('f-location').value.trim(),
+    notes:    document.getElementById('f-notes').value.trim(),
+  };
+  if (editId) {
+    const idx = items.findIndex(i => i.id === editId);
+    if (idx > -1) items[idx] = { ...items[idx], ...data };
+    toast('Item updated!');
+  } else {
+    items.push({ id: uid(), ...data });
+    toast('Item added!');
+  }
+  save(items);
+  closeModal();
+  render();
+}
+
+// ─── Delete ──────────────────────────────────────────────────
+function deleteItem(id) {
+  const item = items.find(i => i.id === id);
+  if (!item) return;
+  if (!confirm(`Delete "${item.name}"? This cannot be undone.`)) return;
+  items = items.filter(i => i.id !== id);
+  save(items);
+  toast('Item deleted.');
+  render();
+}
+
+// ─── Toast ───────────────────────────────────────────────────
+let toastTimer;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+// ─── Keyboard ────────────────────────────────────────────────
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeModal();
+  if ((e.key === 'Enter') && document.getElementById('modalOverlay').classList.contains('open')) {
+    if (document.activeElement.tagName !== 'TEXTAREA') saveItem();
+  }
+});
+
+// ─── Import ──────────────────────────────────────────────────
+let importRows = [];
+let importHeaders = [];
+
+const FIELD_ALIASES = {
+  name:      ['name','item','item name','product','description','part name'],
+  sku:       ['sku','part','part #','part number','model','model #','id'],
+  category:  ['category','cat','type','group'],
+  qty:       ['qty','quantity','count','stock','on hand','in stock'],
+  minQty:    ['min','minimum','min stock','min qty','reorder point','reorder'],
+  unitCost:  ['cost','unit cost','price','unit price','each'],
+  suppliers: ['supplier','suppliers','vendor','vendors','manufacturer'],
+  location:  ['location','loc','site','warehouse','room','shelf'],
+  notes:     ['notes','note','description','desc','comments','comment'],
+};
+
+function detectCol(headers, field) {
+  const aliases = FIELD_ALIASES[field] || [];
+  for (const h of headers) {
+    if (aliases.includes(h.toLowerCase().trim())) return h;
+  }
+  return '';
+}
+
+function handleImportFile(e) {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try {
+      const wb = XLSX.read(ev.target.result, { type: 'array' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const data = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      if (!data.length) { toast('File appears to be empty.'); return; }
+      importHeaders = data[0].map(String);
+      importRows = data.slice(1).filter(r => r.some(c => String(c).trim()));
+      openImportModal(file.name);
+    } catch(err) { toast('Could not read file. Please use .xlsx or .csv format.'); }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function openImportModal(filename) {
+  document.getElementById('importInfo').innerHTML =
+    `<strong>${filename}</strong> — <strong>${importRows.length}</strong> rows detected. Match your columns below:`;
+
+  // Build column-mapping selectors
+  const fields = ['name','sku','category','qty','minQty','unitCost','suppliers','location','notes'];
+  const labels  = ['Item Name','SKU / Part #','Category','Quantity','Min Stock','Unit Cost','Suppliers','Location','Notes'];
+  const colMapEl = document.getElementById('importColMap');
+  colMapEl.innerHTML = fields.map((f, i) => {
+    const detected = detectCol(importHeaders, f);
+    const opts = ['<option value="">(skip)</option>',
+      ...importHeaders.map(h => `<option value="${esc(h)}" ${h === detected ? 'selected' : ''}>${esc(h)}</option>`)
+    ].join('');
+    return `<div class="field"><label>${labels[i]}</label><select id="map-${f}" style="width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px 10px;font-size:.82rem;outline:none">${opts}</select></div>`;
+  }).join('');
+
+  // Preview table (first 5 rows)
+  const previewRows = importRows.slice(0, 5);
+  document.getElementById('importPreview').innerHTML = `
+    <table>
+      <thead><tr>${importHeaders.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>
+      <tbody>${previewRows.map(r => `<tr>${importHeaders.map((_, ci) => `<td>${esc(String(r[ci] ?? ''))}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table>`;
+
+  document.getElementById('importOverlay').classList.add('open');
+}
+
+function closeImport() { document.getElementById('importOverlay').classList.remove('open'); }
+function maybeCloseImport(e) { if (e.target === document.getElementById('importOverlay')) closeImport(); }
+
+function confirmImport() {
+  const getMap = f => document.getElementById('map-' + f)?.value || '';
+  const colIdx = f => importHeaders.indexOf(getMap(f));
+
+  const getCell = (row, f) => {
+    const idx = colIdx(f);
+    return idx >= 0 ? String(row[idx] ?? '').trim() : '';
+  };
+
+  const catNorm = v => {
+    const lv = v.toLowerCase();
+    if (lv.includes('optic') || lv.includes('sfp') || lv.includes('qsfp')) return 'Optics';
+    if (lv.includes('fiber') || lv.includes('fibre') || lv.includes('mpo') || lv.includes('lc') || lv.includes('sc')) return 'Fiber';
+    if (lv.includes('cat') || lv.includes('ethernet') || lv.includes('rj45')) return 'CAT6';
+    if (lv.includes('network') || lv.includes('switch') || lv.includes('router') || lv.includes('patch')) return 'Network';
+    return v || 'Other';
+  };
+
+  let imported = 0;
+  for (const row of importRows) {
+    const name = getCell(row, 'name');
+    if (!name) continue;
+    const suppRaw = getCell(row, 'suppliers');
+    const suppliers = suppRaw ? suppRaw.split(/[,;\/]/).map(s => s.trim()).filter(Boolean) : [];
+    const qty = parseInt(getCell(row, 'qty')) || 0;
+    const minQty = parseInt(getCell(row, 'minQty')) || 0;
+    const cost = parseFloat(getCell(row, 'unitCost')) || null;
+    const catRaw = getCell(row, 'category');
+    items.push({
+      id: uid(),
+      name,
+      sku:      getCell(row, 'sku'),
+      category: catNorm(catRaw),
+      qty,
+      minQty,
+      unitCost: cost,
+      suppliers,
+      location: getCell(row, 'location'),
+      notes:    getCell(row, 'notes'),
+    });
+    imported++;
+  }
+  save(items);
+  closeImport();
+  render();
+  toast(`✓ Imported ${imported} item${imported !== 1 ? 's' : ''} successfully!`);
+}
+
+// ─── Init ────────────────────────────────────────────────────
+render();
+</script>
+</body>
+</html>
